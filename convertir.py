@@ -1,48 +1,85 @@
 import glob
 import json
+import os
 from datetime import datetime
 import pandas as pd
 
 print("📁 BUSCANDO ARCHIVO EXCEL EN LA CARPETA...")
 print("=" * 50)
 
-# Buscar cualquier archivo .xlsx o .xls en la carpeta del proyecto
-archivos_excel = glob.glob("*.xlsx") + glob.glob("*.xls")
+archivos_excel = [
+    f for f in (glob.glob("*.xlsx") + glob.glob("*.xls"))
+    if not os.path.basename(f).startswith("~$")
+]
 
 if not archivos_excel:
     print("❌ Error: No se encontró ningún archivo Excel en esta carpeta.")
     print("👉 Por favor, copia o mueve tu archivo Excel dentro de la carpeta del proyecto.")
     input("\nPresiona ENTER para salir...")
-    exit()
+    raise SystemExit(1)
 
-# Seleccionar el primer Excel encontrado
+archivos_excel.sort(reverse=True)
 filename = archivos_excel[0]
 print(f"✅ Archivo encontrado: {filename}")
 
-# Leer Excel
-df = pd.read_excel(filename)
-print(f"📊 Registros encontrados: {len(df)}")
+excel_file = pd.ExcelFile(filename)
+datos_consolidados = []
+pestanas_a_procesar = [
+    "OCSA 01",
+    "OCSA 02",
+    "OCSA 03",
+    "OCSA 04",
+    "OCSA 05",
+    "OCSA 07",
+    "OCSA 08",
+    "OCSA 09",
+    "OCSA 10",
+]
 
-# Limpiar datos - convertir todo a string y eliminar espacios sobrantes en cabeceras
-df.columns = [str(col).strip() for col in df.columns]
-for col in df.columns:
-    df[col] = df[col].fillna('').astype(str).str.strip()
+for pestana in pestanas_a_procesar:
+    if pestana in excel_file.sheet_names:
+        df_p = pd.read_excel(excel_file, sheet_name=pestana, header=None)
+        df_procesado = df_p.iloc[6:].copy()
+        df_procesado.reset_index(drop=True, inplace=True)
+        df_procesado = df_procesado.iloc[:, :6]
+        df_procesado["Ruta"] = pestana
+        datos_consolidados.append(df_procesado)
 
-# Convertir a lista de diccionarios
-data = df.to_dict('records')
+if not datos_consolidados:
+    print("❌ No se encontraron datos en las pestañas indicadas.")
+    raise SystemExit(1)
 
-# Crear estructura JSON
-output = {
+df_final = pd.concat(datos_consolidados, ignore_index=True)
+encabezados = [
+    "Telefono PDV",
+    "Nombre PDV",
+    "Última Clasificación",
+    "Saldo Actual",
+    "Promedio Recarga Prox. 48h",
+    "Abastecimiento Sugerido Prox. 48 Hrs.",
+    "Ruta",
+]
+df_final.columns = encabezados
+
+for col in df_final.columns:
+    df_final[col] = df_final[col].fillna("").astype(str).str.strip()
+
+df_final = df_final[
+    (df_final["Telefono PDV"] != "")
+    & (df_final["Telefono PDV"].str.lower() != "telefono pdv")
+]
+
+print(f"📊 Registros listos: {len(df_final)}")
+
+data_list = df_final.to_dict("records")
+output_structure = {
     "last_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    "total_records": len(data),
-    "data": data
+    "total_records": len(data_list),
+    "data": data_list,
 }
+json_data = json.dumps(output_structure, ensure_ascii=False)
 
-# Convertir a JSON string
-json_data = json.dumps(output, ensure_ascii=False)
-
-# Plantilla HTML optimizada
-html_template = '''<!DOCTYPE html>
+html_template = """<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="UTF-8">
@@ -50,69 +87,69 @@ html_template = '''<!DOCTYPE html>
     <title>PDV Manager - Por Ruta</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f5f5; }
-        
-        .header { 
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); 
-            color: white; 
-            padding: 15px; 
-            position: sticky; 
-            top: 0; 
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #eef2f6; color: #1e293b; }
+
+        .header {
+            background: linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 100%);
+            color: white;
+            padding: 15px;
+            position: sticky;
+            top: 0;
             z-index: 1000;
-            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 10px rgba(30, 58, 95, 0.16);
         }
         .header h1 { font-size: 1.3rem; margin-bottom: 5px; }
-        .header .subtitle { font-size: 0.8rem; opacity: 0.9; }
-        
-        .btn { 
-            padding: 12px 20px; 
-            border: none; 
-            border-radius: 10px; 
-            font-size: 0.95rem; 
-            cursor: pointer; 
+        .header .subtitle { font-size: 0.8rem; opacity: 0.92; color: #e2e8f0; }
+
+        .btn {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 10px;
+            font-size: 0.95rem;
+            cursor: pointer;
             font-weight: 600;
             transition: all 0.2s;
             user-select: none;
         }
         .btn:active { transform: scale(0.97); }
-        .btn-route { 
-            background: #667eea; 
-            color: white; 
-            width: 100%; 
+        .btn-route {
+            background: #2b4c7e;
+            color: white;
+            width: 100%;
             margin-bottom: 10px;
             padding: 15px;
             font-size: 1rem;
             text-align: center;
         }
-        .btn-route.active { 
-            background: #764ba2; 
-            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.4);
+        .btn-route.active {
+            background: #162d4d;
+            box-shadow: 0 4px 12px rgba(22, 45, 77, 0.28);
             transform: scale(1.01);
         }
-        
+
         .step-indicator {
             background: white;
             padding: 15px;
             margin: 10px;
             border-radius: 12px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
         }
         .step {
             display: flex;
             align-items: center;
             margin-bottom: 15px;
             padding: 10px;
-            background: #f8f9fa;
+            background: #f8fafc;
             border-radius: 8px;
-            border-left: 4px solid #ddd;
+            border-left: 4px solid #cbd5e1;
         }
-        .step.active { border-left-color: #667eea; background: #e7f3ff; }
-        .step.completed { border-left-color: #28a745; background: #d4edda; }
+        .step.active { border-left-color: #2b4c7e; background: #e2e9f2; }
+        .step.completed { border-left-color: #28a745; background: #dcfce7; }
         .step-number {
             width: 30px;
             height: 30px;
             border-radius: 50%;
-            background: #ddd;
+            background: #94a3b8;
             color: white;
             display: flex;
             align-items: center;
@@ -120,40 +157,39 @@ html_template = '''<!DOCTYPE html>
             font-weight: bold;
             margin-right: 10px;
         }
-        .step.active .step-number { background: #667eea; }
+        .step.active .step-number { background: #2b4c7e; }
         .step.completed .step-number { background: #28a745; }
-        .step-label { font-weight: 600; color: #333; }
-        
+        .step-label { font-weight: 600; color: #1e293b; }
+
         .route-section {
             background: white;
             padding: 15px;
             margin: 10px;
             border-radius: 12px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
         }
         .section-title {
             font-size: 1rem;
             font-weight: bold;
             margin-bottom: 15px;
-            color: #333;
+            color: #1e293b;
         }
         .routes-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
-        
+
         .alert-section {
             background: white;
             padding: 15px;
             margin: 10px;
             border-radius: 12px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
             display: none;
         }
         .alert-section.show { display: block; }
         .alert-buttons { display: grid; grid-template-columns: 1fr; gap: 10px; }
-        
-        /* Estructura Flexbox garantizada para el botón y clic completo */
+
         .alert-btn {
             padding: 14px 20px;
-            border: 3px solid #e0e0e0;
+            border: 3px solid #e2e8f0;
             border-radius: 10px;
             cursor: pointer;
             font-weight: 600;
@@ -165,7 +201,7 @@ html_template = '''<!DOCTYPE html>
             width: 100%;
             user-select: none;
         }
-        .alert-btn * { pointer-events: none; } /* Permite que el clic funcione en cualquier punto del botón */
+        .alert-btn * { pointer-events: none; }
         .alert-btn:active { transform: scale(0.98); }
         .alert-btn.urge { background: #fff3cd; border-color: #ffc107; color: #856404; }
         .alert-btn.urge.active { background: #ffc107; color: white; }
@@ -173,7 +209,7 @@ html_template = '''<!DOCTYPE html>
         .alert-btn.desabastecido.active { background: #dc3545; color: white; }
         .alert-btn.sin-riesgo { background: #d4edda; border-color: #28a745; color: #155724; }
         .alert-btn.sin-riesgo.active { background: #28a745; color: white; }
-        
+
         .badge-count {
             font-size: 1.3rem;
             font-weight: 800;
@@ -186,32 +222,32 @@ html_template = '''<!DOCTYPE html>
             padding: 15px;
             margin: 10px;
             border-radius: 12px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
             display: none;
         }
         .pin-section.show { display: block; }
         .pin-input {
             width: 100%;
             padding: 12px;
-            border: 2px solid #e0e0e0;
+            border: 2px solid #cbd5e1;
             border-radius: 8px;
             font-size: 1.1rem;
             text-align: center;
             letter-spacing: 2px;
         }
-        .pin-input:focus { outline: none; border-color: #667eea; }
-        
+        .pin-input:focus { outline: none; border-color: #2b4c7e; }
+
         .results-section {
             background: white;
             margin: 10px;
             border-radius: 12px;
             overflow: hidden;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
             display: none;
         }
         .results-section.show { display: block; }
         .results-header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: linear-gradient(135deg, #1e3a5f 0%, #2b4c7e 100%);
             color: white;
             padding: 15px;
             display: flex;
@@ -220,32 +256,32 @@ html_template = '''<!DOCTYPE html>
         }
         .results-count { font-size: 0.9rem; }
         .results-count strong { font-size: 1.2rem; }
-        
+
         .table-row {
             padding: 15px;
-            border-bottom: 1px solid #e0e0e0;
+            border-bottom: 1px solid #e2e8f0;
             transition: background 0.2s;
         }
-        .table-row:active { background: #f8f9fa; }
+        .table-row:active { background: #f8fafc; }
         .table-row:last-child { border-bottom: none; }
-        
+
         .row-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
             margin-bottom: 10px;
         }
-        .pdv-name { font-weight: bold; font-size: 1rem; color: #333; }
-        .pdv-phone { font-size: 0.85rem; color: #666; margin-top: 3px; }
+        .pdv-name { font-weight: bold; font-size: 1rem; color: #1e293b; }
+        .pdv-phone { font-size: 0.85rem; color: #475569; margin-top: 3px; }
         .pdv-pin {
-            background: #667eea;
+            background: #2b4c7e;
             color: white;
             padding: 2px 8px;
             border-radius: 4px;
             font-size: 0.75rem;
             margin-left: 5px;
         }
-        
+
         .classification-badge {
             padding: 5px 12px;
             border-radius: 20px;
@@ -256,7 +292,7 @@ html_template = '''<!DOCTYPE html>
         .classification-badge.desabastecido { background: #f8d7da; color: #721c24; }
         .classification-badge.alerta { background: #fff3cd; color: #856404; }
         .classification-badge.sin-riesgo { background: #d4edda; color: #155724; }
-        
+
         .row-details {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -264,40 +300,40 @@ html_template = '''<!DOCTYPE html>
             margin-top: 10px;
         }
         .detail-item {
-            background: #f8f9fa;
+            background: #f8fafc;
             padding: 10px;
             border-radius: 8px;
         }
-        .detail-label { font-size: 0.7rem; color: #666; margin-bottom: 3px; }
-        .detail-value { font-weight: 600; color: #333; font-size: 0.95rem; }
+        .detail-label { font-size: 0.7rem; color: #475569; margin-bottom: 3px; }
+        .detail-value { font-weight: 600; color: #1e293b; font-size: 0.95rem; }
         .detail-value.positive { color: #28a745; }
         .detail-value.warning { color: #ffc107; }
         .detail-value.danger { color: #dc3545; }
-        
+
         .ruta-badge {
             display: inline-block;
-            background: #667eea;
+            background: #2b4c7e;
             color: white;
             padding: 4px 10px;
             border-radius: 6px;
             font-size: 0.8rem;
             font-weight: 600;
         }
-        
+
         .no-results {
             text-align: center;
             padding: 40px;
-            color: #666;
+            color: #475569;
         }
         .no-results-icon { font-size: 3rem; margin-bottom: 15px; }
-        
+
         .last-update {
             text-align: center;
             padding: 10px;
-            background: #f8f9fa;
+            background: #f8fafc;
             font-size: 0.8rem;
-            color: #666;
-            border-top: 1px solid #e0e0e0;
+            color: #475569;
+            border-top: 1px solid #e2e8f0;
         }
     </style>
 </head>
@@ -360,7 +396,7 @@ html_template = '''<!DOCTYPE html>
     <div class="pin-section" id="pinSection">
         <div class="section-title">🔍 Opcional: Buscar PDV específico por PIN</div>
         <input type="text" class="pin-input" id="pinInput" placeholder="Ingresa los últimos 4 dígitos" maxlength="4" oninput="searchByPin(this.value)">
-        <p style="margin-top: 10px; font-size: 0.85rem; color: #666; text-align: center;">
+        <p style="margin-top: 10px; font-size: 0.85rem; color: #475569; text-align: center;">
             Deja vacío para ver todos los PDVs de la selección
         </p>
     </div>
@@ -385,7 +421,6 @@ html_template = '''<!DOCTYPE html>
         let selectedAlert = null;
         let filteredData = [];
 
-        // Función para obtener valores de campos de forma flexible (tolera variaciones de nombres y espacios)
         function getItemVal(item, keyNames) {
             for (let k in item) {
                 let cleanK = k.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
@@ -412,15 +447,15 @@ html_template = '''<!DOCTYPE html>
                 const r = getItemVal(item, ['Ruta', 'Ruta PDV', 'RUTA']);
                 if (r) routesSet.add(r);
             });
-            
+
             const routes = Array.from(routesSet).sort();
             const grid = document.getElementById('routesGrid');
-            
+
             if (routes.length === 0) {
                 grid.innerHTML = '<p style="color: #dc3545; text-align: center;">No se encontraron rutas en los datos</p>';
                 return;
             }
-            
+
             grid.innerHTML = '';
             routes.forEach(route => {
                 const btn = document.createElement('div');
@@ -433,10 +468,10 @@ html_template = '''<!DOCTYPE html>
 
         function selectRoute(route, btnElement) {
             selectedRoute = route;
-            
+
             document.querySelectorAll('.btn-route').forEach(b => b.classList.remove('active'));
             btnElement.classList.add('active');
-            
+
             let cAlerta = 0;
             let cDesabastecido = 0;
             let cSinRiesgo = 0;
@@ -459,40 +494,40 @@ html_template = '''<!DOCTYPE html>
 
             document.getElementById('step1').classList.add('completed');
             document.getElementById('step2').classList.add('active');
-            
+
             document.getElementById('alertSection').classList.add('show');
             document.getElementById('alertSection').scrollIntoView({ behavior: 'smooth' });
         }
 
         function selectAlert(alertType, btnElement) {
             selectedAlert = alertType;
-            
+
             document.querySelectorAll('.alert-btn').forEach(b => b.classList.remove('active'));
             btnElement.classList.add('active');
-            
+
             document.getElementById('step2').classList.add('completed');
             document.getElementById('step3').classList.add('active');
-            
+
             document.getElementById('pinSection').classList.add('show');
             document.getElementById('resultsSection').classList.add('show');
-            
+
             applyFilters();
             document.getElementById('resultsSection').scrollIntoView({ behavior: 'smooth' });
         }
 
         function applyFilters() {
             if (!selectedRoute || !selectedAlert) return;
-            
+
             const targetRoute = selectedRoute.trim().toLowerCase();
             const targetAlert = selectedAlert.trim().toLowerCase();
 
             filteredData = allData.filter(item => {
                 const itemRoute = getItemVal(item, ['Ruta', 'Ruta PDV', 'RUTA']).toLowerCase();
                 const itemClasificacion = getItemVal(item, ['Última Clasificación', 'Ultima Clasificacion', 'Clasificacion', 'Clasificación']).toLowerCase();
-                
+
                 return itemRoute === targetRoute && itemClasificacion.includes(targetAlert);
             });
-            
+
             displayResults(filteredData);
         }
 
@@ -501,17 +536,17 @@ html_template = '''<!DOCTYPE html>
                 alert('Primero selecciona ruta y tipo de alerta');
                 return;
             }
-            
+
             if (!pin || pin.length < 4) {
                 applyFilters();
                 return;
             }
-            
+
             const pinResults = filteredData.filter(item => {
                 const phone = getItemVal(item, ['Telefono PDV', 'Telefono', 'TEL']);
                 return phone.endsWith(pin);
             });
-            
+
             displayResults(pinResults);
         }
 
@@ -519,10 +554,10 @@ html_template = '''<!DOCTYPE html>
             const content = document.getElementById('resultsContent');
             const countEl = document.getElementById('resultsCount');
             const routeEl = document.getElementById('currentRoute');
-            
+
             countEl.textContent = data.length;
             routeEl.textContent = selectedRoute || '';
-            
+
             if (data.length === 0) {
                 content.innerHTML = `
                     <div class="no-results">
@@ -533,7 +568,7 @@ html_template = '''<!DOCTYPE html>
                 `;
                 return;
             }
-            
+
             let html = '';
             data.forEach((item, index) => {
                 try {
@@ -584,7 +619,7 @@ html_template = '''<!DOCTYPE html>
                     console.error("Error renderizando item", index, error);
                 }
             });
-            
+
             content.innerHTML = html;
         }
 
@@ -605,14 +640,12 @@ html_template = '''<!DOCTYPE html>
         }
     </script>
 </body>
-</html>'''
+</html>"""
 
-# Inyectar el JSON dentro del HTML
 html_content = html_template.replace("__JSON_DATA__", json_data)
 
-# Guardar y sobrescribir el archivo index.html local
 output_filename = "index.html"
-with open(output_filename, 'w', encoding='utf-8') as f:
+with open(output_filename, "w", encoding="utf-8") as f:
     f.write(html_content)
 
 print(f"\n✨ HTML generado y actualizado: {output_filename}")
